@@ -294,7 +294,6 @@ details.card summary{cursor:pointer;font-weight:700}
             <label class="f" style="flex:1;min-width:200px">اسم العربة (يظهر في الأعلى وفي ملف Excel)<input id="setName"></label>
             <label class="f">اسم هذا الجهاز<input id="setDev" placeholder="مثال: آيباد العربة"></label>
             <label class="f">بداية يوم العمل<select id="setCut"></select></label>
-            <label class="f">سعر الكيلوواط ساعة (ج)<input id="setKwh" inputmode="decimal" placeholder="مثال: 2.5"></label>
           </div>
           <label class="chk" style="margin-top:10px"><input type="checkbox" id="setDed"> خصم تكلفة الكهرباء من إجمالي الإيراد اليومي</label>
           <p class="hint">الطلبات المسجلة قبل ساعة بداية يوم العمل تُحسب على اليوم السابق، مفيد لو العربة بتشتغل بعد منتصف الليل.</p>
@@ -346,8 +345,11 @@ var SEED=[
  ['drink','شاي',10],['drink','ينسون',15],['drink','نيسكافيه',30],['drink','ايس كوفي',45],['drink','كابتشينو',35],
  ['drink','سبيرو',15],['drink','دابل ديير',15],['drink','شارك',15],['drink','توسيت',15]
 ];
-function seedCats(){return [['potato','بطاطس'],['sauce','صوصات'],['drink','مشروبات']].map(function(r,i){return {id:r[0],n:r[1],col:CAT_COLS[i],ord:i,upd:0,del:0}})}
+function seedCats(){return [['potato','بطاطس'],['sauce','صوصات'],['drink','البار']].map(function(r,i){return {id:r[0],n:r[1],col:CAT_COLS[i],ord:i,upd:0,del:0}})}
 /* inventory fields on a product: track (0/1), unit label, pack = units per purchase pack, low = alert threshold, cost per sold unit */
+/* grams of raw potatoes per unit sold (from the owner's daily sheet) */
+var SEEDW={s0:200,s1:150,s2:180,s3:30,s4:62,s5:275};
+function ensurePool(d){if(d.products.some(function(p){return p.id==='pool_potato'}))return;d.products.push(normProd({id:'pool_potato',cat:'potato',n:'بطاطس خام (مخزون بالكيلو)',pr:0,act:0,ord:900,upd:0,del:0,track:1,unit:'كيلو',pack:1,packName:'كيس',low:2,cost:null,packCost:null,src:null,w:0}))}
 function normProd(p){
   var sa=p.cat==='sauce';
   if(p.track===undefined)p.track=0;
@@ -357,13 +359,14 @@ function normProd(p){
   if(p.low===undefined)p.low=sa?3:5;
   if(p.cost===undefined)p.cost=null;
   if(p.packCost===undefined)p.packCost=null;
+  if(p.src===undefined){var w=SEEDW[p.id];if(w&&p.cat==='potato'){p.src='pool_potato';p.w=w}else{p.src=null;p.w=0}}
   return p;
 }
-function seedProducts(){return SEED.map(function(r,i){return normProd({id:'s'+i,cat:r[0],n:r[1],pr:r[2],act:1,ord:i,upd:0,del:0})})}
+function seedProducts(){var l=SEED.map(function(r,i){return normProd({id:'s'+i,cat:r[0],n:r[1],pr:r[2],act:1,ord:i,upd:0,del:0})});var d={products:l};ensurePool(d);return d.products}
 var memOnly=false, db=null, cart={};
 function freshDb(){return {v:3,cats:seedCats(),moves:[],entries:[],elec:{},kwh:0,deductElec:0,setUpd:0,dev:uid(),devName:'',name:'عربة البطاطس',cutoff:4,lastExport:0,lastImport:0,products:seedProducts(),orders:[]}}
 function load(){try{var r=localStorage.getItem(KEY);if(r){var d=JSON.parse(r);if(d&&d.products&&d.orders)return migrate(d)}}catch(e){memOnly=true}return null}
-function migrate(d){if(!Array.isArray(d.entries))d.entries=[];if(!d.elec||typeof d.elec!=='object')d.elec={};if(typeof d.kwh!=='number')d.kwh=0;if(!d.deductElec)d.deductElec=0;if(!d.setUpd)d.setUpd=0;if(!Array.isArray(d.cats)||!d.cats.length)d.cats=seedCats();if(!Array.isArray(d.moves))d.moves=[];d.products.forEach(normProd);ensureCats(d);d.v=3;return d}
+function migrate(d){if(!Array.isArray(d.entries))d.entries=[];if(!d.elec||typeof d.elec!=='object')d.elec={};if(typeof d.kwh!=='number')d.kwh=0;if(!d.deductElec)d.deductElec=0;if(!d.setUpd)d.setUpd=0;if(!Array.isArray(d.cats)||!d.cats.length)d.cats=seedCats();if(!Array.isArray(d.moves))d.moves=[];d.products.forEach(normProd);ensurePool(d);d.cats.forEach(function(c){if(c.id==='drink'&&c.n==='مشروبات'&&!c.upd)c.n='البار'});ensureCats(d);d.v=3;return d}
 function ensureCats(d){var have={};d.cats.forEach(function(c){have[c.id]=1});var mx=-1;d.cats.forEach(function(c){if(c.ord>mx)mx=c.ord});d.products.forEach(function(p){if(p.cat&&!have[p.cat]){have[p.cat]=1;mx++;d.cats.push({id:p.cat,n:p.cat,col:CAT_COLS[d.cats.length%CAT_COLS.length],ord:mx,upd:0,del:0})}})}
 function save(){tlCache=null;try{localStorage.setItem(KEY,JSON.stringify(db));if(memOnly){memOnly=false;renderBanners()}}catch(e){if(!memOnly){memOnly=true;renderBanners()}}}
 function loadCart(){try{var r=localStorage.getItem(CART_KEY);if(r)return JSON.parse(r)||{}}catch(e){}return {}}
@@ -385,10 +388,12 @@ function itemCost(i){if(isNum(i.c))return i.c;var p=prodById(i.p);return p&&isNu
 
 /* ---------- stock engine: per product, per business day ---------- */
 var tlCache=null;
+function r3(x){return Math.round(x*1000)/1000}
+function stockTarget(p){return p&&p.src?prodById(p.src):p}
 function isTracked(p){return !!(p&&!p.del&&p.track)}
 function buildTL(){
   var sales={},mv={},tl={};
-  db.orders.forEach(function(o){if(o.del)return;var k=dkey(o.ts);o.items.forEach(function(i){var a=sales[i.p]||(sales[i.p]={}),d=a[k]||(a[k]={q:0,l:[]});d.q+=i.q;d.l.push([o.ts,i.q])})});
+  db.orders.forEach(function(o){if(o.del)return;var k=dkey(o.ts);o.items.forEach(function(i){var pr=prodById(i.p),tg=i.p,q=i.q;if(pr&&pr.src&&pr.w>0){tg=pr.src;q=i.q*pr.w/1000}var a=sales[tg]||(sales[tg]={}),d=a[k]||(a[k]={q:0,l:[]});d.q+=q;d.l.push([o.ts,q])})});
   db.moves.forEach(function(m){if(m.del)return;(mv[m.p]||(mv[m.p]=[])).push(m)});
   Object.keys(mv).forEach(function(pid){
     var by={},sp=sales[pid]||{},days={};
@@ -412,9 +417,9 @@ function buildTL(){
         ms.forEach(function(m){if((m.ts||0)>cts){if(m.t==='in')aIn+=m.q;else if(m.t==='out')aOut+=m.q}});
         sl.forEach(function(x){if(x[0]>cts)aSold+=x[1]});
       }
-      r.open=r2(r.open);r.inq=r2(r.inq);r.out=r2(r.out);r.sold=r2(r.sold);
-      r.expect=r2(r.open+(r.inq-aIn)-(r.out-aOut)-(r.sold-aSold));
-      if(r.cnt!=null){r.vari=r2(r.cnt-r.expect);r.close=r2(r.cnt+aIn-aOut-aSold)}else r.close=r2(r.open+r.inq-r.out-r.sold);
+      r.open=r3(r.open);r.inq=r3(r.inq);r.out=r3(r.out);r.sold=r3(r.sold);
+      r.expect=r3(r.open+(r.inq-aIn)-(r.out-aOut)-(r.sold-aSold));
+      if(r.cnt!=null){r.vari=r3(r.cnt-r.expect);r.close=r3(r.cnt+aIn-aOut-aSold)}else r.close=r3(r.open+r.inq-r.out-r.sold);
       rows.push(r);prev=r.close;
     });
     tl[pid]=rows;
@@ -435,7 +440,7 @@ function rangeInv(pid,from,to){
   if(!inR.length){if(!prev)return null;return {open:prev.close,inq:0,out:0,sold:0,vari:0,close:prev.close,counted:null,nc:0}}
   var a={open:inR[0].open,inq:0,out:0,sold:0,vari:0,nc:0,counted:null};
   inR.forEach(function(r){a.inq+=r.inq;a.out+=r.out;a.sold+=r.sold;a.vari+=r.vari;if(r.cnt!=null){a.nc++;a.counted=r.cnt}});
-  a.inq=r2(a.inq);a.out=r2(a.out);a.sold=r2(a.sold);a.vari=r2(a.vari);a.close=inR[inR.length-1].close;
+  a.inq=r3(a.inq);a.out=r3(a.out);a.sold=r3(a.sold);a.vari=r3(a.vari);a.close=inR[inR.length-1].close;
   return a;
 }
 function stockState(p){
@@ -538,8 +543,8 @@ function renderPOS(){
   $('#chips').innerHTML=chips;
   var g='';
   activeProducts().filter(function(p){return catFilter==='all'||p.cat===catFilter}).forEach(function(p){
-    var q=cart[p.id]||0,st=stockState(p),lw=st&&st.low;
-    g+='<button class="tile'+(lw?' lowst':'')+'" data-p="'+p.id+'" style="--cat:'+catCol(p.cat)+'">'+(q?'<i class="badge num">'+q+'</i>':'')+'<b>'+esc(p.n)+'</b><span class="num">'+fmt(p.pr)+' ج</span>'+(lw?'<i class="stk num">'+(st.out?'نفد':'باقي '+fmt(st.cur))+'</i>':'')+'</button>';
+    var q=cart[p.id]||0,st=stockState(stockTarget(p)),lw=st&&st.low;
+    g+='<button class="tile'+(lw?' lowst':'')+'" data-p="'+p.id+'" style="--cat:'+catCol(p.cat)+'">'+(q?'<i class="badge num">'+q+'</i>':'')+'<b>'+esc(p.n)+'</b><span class="num">'+fmt(p.pr)+' ج</span>'+(lw?'<i class="stk num">'+(st.out?'نفد':p.src?'خامة قليلة':'باقي '+fmt(st.cur))+'</i>':'')+'</button>';
   });
   $('#grid').innerHTML=g||'<div class="empty" style="grid-column:1/-1">لا توجد أصناف هنا. أضفها من تبويب الأصناف.</div>';
   renderCart();
@@ -578,13 +583,13 @@ $('#closeCart').addEventListener('click',closeCart);
 function nextNo(k){var n=0;db.orders.forEach(function(o){if(!o.del&&o.dev===db.dev&&dkey(o.ts)===k)n++});return n+1}
 function placeOrder(){
   var ls=cartLines();if(!ls.length)return;
-  var pre={};ls.forEach(function(l){var s0=stockState(l.p);if(s0)pre[l.p.id]={low:s0.low,out:s0.out}});
+  var pre={};ls.forEach(function(l){var tp=stockTarget(l.p),s0=tp&&stockState(tp);if(s0)pre[tp.id]={low:s0.low,out:s0.out}});
   var ts=Date.now(),cash=num($('#cash').value),tot=cartTotal();
   var o={id:uid(),ts:ts,no:nextNo(dkey(ts)),dev:db.dev,items:ls.map(function(l){return {p:l.p.id,n:l.p.n,pr:l.p.pr,q:l.q,c:isNum(l.p.cost)?l.p.cost:null}}),total:tot,upd:ts,del:0};
   if(cash>0)o.cash=cash;
   db.orders.push(o);save();
   cart={};saveCart();$('#cash').value='';
-  var warn=[];ls.forEach(function(l){var s1=stockState(l.p),b=pre[l.p.id];if(s1&&b&&((s1.low&&!b.low)||(s1.out&&!b.out)))warn.push(lowMsg(l.p,s1.cur))});
+  var warn=[],wd={};ls.forEach(function(l){var tp=stockTarget(l.p);if(!tp||wd[tp.id])return;var s1=stockState(tp),b=pre[tp.id];if(s1&&b&&((s1.low&&!b.low)||(s1.out&&!b.out))){wd[tp.id]=1;warn.push(lowMsg(tp,s1.cur))}});
   closeCart();renderPOS();renderBanners();
   toast('تم تسجيل الطلب #'+o.no+' بمبلغ '+fmt(tot)+' ج'+(warn.length?' ⚠ '+warn.join(' · '):''),'تراجع',function(){setVoid(o.id,1);renderPOS();renderBanners();toast('تم إلغاء الطلب #'+o.no)});
 }
@@ -603,7 +608,7 @@ function r2(x){return Math.round(x*100)/100}
 function numOrNull(v){v=String(v==null?'':v).trim();if(v==='')return null;v=v.replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/٫/g,'.').replace(/,/g,'.');var n=parseFloat(v);return isFinite(n)?n:null}
 function entriesOf(day,t){return db.entries.filter(function(e){return !e.del&&e.day===day&&e.t===t}).sort(function(a,b){return (a.ts||0)-(b.ts||0)})}
 function lastEnd(day){var best=null,bk='';Object.keys(db.elec).forEach(function(k){var r=db.elec[k];if(k<day&&isNum(r.e)&&k>bk){bk=k;best=r.e}});return best}
-function emptyDay(k){return {k:k,n:0,sales:0,other:0,carry:0,exp:0,s:null,e:null,kwh:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0}}
+function emptyDay(k){return {k:k,n:0,sales:0,other:0,carry:0,exp:0,s:null,e:null,t:0,kwh:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0}}
 function dayAgg(from,to){
   var m={};function g(k){return m[k]||(m[k]=emptyDay(k))}
   db.orders.forEach(function(o){if(o.del)return;var k=dkey(o.ts);if(k<from||k>to)return;var d=g(k);d.n++;d.sales+=o.total;o.items.forEach(function(i){var c=itemCost(i);if(c!=null){d.mg+=i.q*(i.pr-c);d.mgRev+=i.q*i.pr;d.cogs+=i.q*c}else d.unk+=i.q*i.pr})});
@@ -611,8 +616,8 @@ function dayAgg(from,to){
   Object.keys(db.elec).forEach(function(k){
     if(k<from||k>to)return;var r=db.elec[k];if(!isNum(r.s)&&!isNum(r.e))return;
     var d=g(k);d.s=isNum(r.s)?r.s:null;d.e=isNum(r.e)?r.e:null;
-    if(d.s!=null&&d.e!=null&&d.e>=d.s)d.kwh=r2(d.e-d.s);
-    d.cost=r2(d.kwh*(db.kwh||0));
+    d.t=isNum(r.t)?r.t:0;
+    if(d.s!=null&&d.e!=null){var cc=d.s+d.t-d.e;d.cost=cc>0?r2(cc):0}
   });
   Object.keys(m).forEach(function(k){var d=m[k];d.mg=r2(d.mg);d.mgRev=r2(d.mgRev);d.cogs=r2(d.cogs);d.unk=r2(d.unk);d.net=r2(d.sales+d.other+d.carry-d.exp-(db.deductElec?d.cost:0))});
   return m;
@@ -630,16 +635,28 @@ function glabel(key,g){
 function groupAgg(m,g){
   var out={};
   Object.keys(m).sort().forEach(function(k){
-    var gk=gkey(k,g),a=out[gk]||(out[gk]={k:gk,days:0,n:0,sales:0,other:0,carry:0,exp:0,kwh:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0,s:null,e:null}),d=m[k];
-    a.days++;a.n+=d.n;a.sales+=d.sales;a.other+=d.other;a.carry+=d.carry;a.exp+=d.exp;a.kwh=r2(a.kwh+d.kwh);a.cost=r2(a.cost+d.cost);a.net=r2(a.net+d.net);a.mg=r2(a.mg+d.mg);a.mgRev=r2(a.mgRev+d.mgRev);a.cogs=r2(a.cogs+d.cogs);a.unk=r2(a.unk+d.unk);
+    var gk=gkey(k,g),a=out[gk]||(out[gk]={k:gk,days:0,n:0,sales:0,other:0,carry:0,exp:0,kwh:0,t:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0,s:null,e:null}),d=m[k];
+    a.days++;a.n+=d.n;a.sales+=d.sales;a.other+=d.other;a.carry+=d.carry;a.exp+=d.exp;a.t=r2(a.t+d.t);a.cost=r2(a.cost+d.cost);a.net=r2(a.net+d.net);a.mg=r2(a.mg+d.mg);a.mgRev=r2(a.mgRev+d.mgRev);a.cogs=r2(a.cogs+d.cogs);a.unk=r2(a.unk+d.unk);
     if(a.s==null&&d.s!=null)a.s=d.s;if(d.e!=null)a.e=d.e;
   });
   return Object.keys(out).sort().map(function(k){return out[k]});
 }
 function sumGroups(list){
-  var t={n:0,sales:0,other:0,carry:0,exp:0,kwh:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0};
-  list.forEach(function(a){t.n+=a.n;t.sales+=a.sales;t.other+=a.other;t.carry+=a.carry;t.exp+=a.exp;t.kwh=r2(t.kwh+a.kwh);t.cost=r2(t.cost+a.cost);t.net=r2(t.net+a.net);t.mg=r2(t.mg+a.mg);t.mgRev=r2(t.mgRev+a.mgRev);t.cogs=r2(t.cogs+a.cogs);t.unk=r2(t.unk+a.unk)});
+  var t={n:0,sales:0,other:0,carry:0,exp:0,t:0,cost:0,net:0,mg:0,mgRev:0,cogs:0,unk:0};
+  list.forEach(function(a){t.n+=a.n;t.sales+=a.sales;t.other+=a.other;t.carry+=a.carry;t.exp+=a.exp;t.t=r2(t.t+a.t);t.cost=r2(t.cost+a.cost);t.net=r2(t.net+a.net);t.mg=r2(t.mg+a.mg);t.mgRev=r2(t.mgRev+a.mgRev);t.cogs=r2(t.cogs+a.cogs);t.unk=r2(t.unk+a.unk)});
   return t;
+}
+function secAgg(from,to,g){
+  var m={};
+  db.orders.forEach(function(o){if(o.del)return;var k=dkey(o.ts);if(k<from||k>to)return;var gk=g?gkey(k,g):'all';
+    o.items.forEach(function(i){var p=prodById(i.p),cid=p?p.cat:'?',b=m[gk]||(m[gk]={}),a=b[cid]||(b[cid]={q:0,rev:0,w:0});a.q+=i.q;a.rev+=i.q*i.pr;if(p&&p.src&&p.w>0)a.w+=i.q*p.w/1000})});
+  return m;
+}
+function secTable(sec){
+  var cs=activeCats(),tq=0,tr=0,tw=0,anyW=false;cs.forEach(function(c){var a=sec[c.id];if(a&&a.w>0)anyW=true});
+  var h='<div class="tablewrap"><table><thead><tr><th>القسم</th><th class="n">الوحدات المباعة</th><th class="n">الإيراد (ج)</th>'+(anyW?'<th class="n">البطاطس المستهلكة (كجم)</th>':'')+'</tr></thead><tbody>';
+  cs.forEach(function(c){var a=sec[c.id]||{q:0,rev:0,w:0};tq+=a.q;tr+=a.rev;tw+=a.w;h+='<tr><td>'+esc(c.n)+'</td><td class="n num">'+fmt(a.q)+'</td><td class="n num">'+fmt(a.rev)+'</td>'+(anyW?'<td class="n num">'+(a.w>0?fmt(r3(a.w)):'—')+'</td>':'')+'</tr>'});
+  return h+'<tr class="tot"><td>الإجمالي</td><td class="n num">'+fmt(tq)+'</td><td class="n num">'+fmt(tr)+'</td>'+(anyW?'<td class="n num">'+fmt(r3(tw))+'</td>':'')+'</tr></tbody></table></div>';
 }
 function dayOf(k){return dayAgg(k,k)[k]||emptyDay(k)}
 
@@ -670,18 +687,19 @@ function renderDayInv(){
 }
 function renderElec(){
   var r=db.elec[ordDay]||{},pe=lastEnd(ordDay);
-  $('#dayElec').innerHTML='<h3>عداد الكهرباء</h3>'
-   +'<div class="row" style="margin-top:8px"><label class="f" style="flex:1;min-width:150px">قراءة بداية التشغيل<input id="elS" inputmode="decimal" value="'+(isNum(r.s)?r.s:'')+'" placeholder="'+(pe!=null?'آخر نهاية مسجلة: '+pe:'اكتب القراءة')+'"></label>'
-   +'<label class="f" style="flex:1;min-width:150px">قراءة نهاية التشغيل<input id="elE" inputmode="decimal" value="'+(isNum(r.e)?r.e:'')+'" placeholder="اكتب القراءة"></label></div>'
+  $('#dayElec').innerHTML='<h3>عداد الكهرباء (رصيد بالجنيه)</h3>'
+   +'<div class="row" style="margin-top:8px"><label class="f" style="flex:1;min-width:140px">رصيد العداد عند البداية (ج)<input id="elS" inputmode="decimal" value="'+(isNum(r.s)?r.s:'')+'" placeholder="'+(pe!=null?'آخر رصيد مسجل: '+pe:'اكتب الرصيد')+'"></label>'
+   +'<label class="f" style="flex:1;min-width:140px">رصيد العداد عند النهاية (ج)<input id="elE" inputmode="decimal" value="'+(isNum(r.e)?r.e:'')+'" placeholder="اكتب الرصيد"></label>'
+   +'<label class="f" style="flex:1;min-width:140px">شحن رصيد خلال اليوم (ج، إن وُجد)<input id="elT" inputmode="decimal" value="'+(isNum(r.t)&&r.t?r.t:'')+'" placeholder="0"></label></div>'
    +'<div class="elinfo" id="elInfo"></div>';
   renderElecInfo();
 }
 function renderElecInfo(){
   var el=$('#elInfo');if(!el)return;
   var d=dayOf(ordDay),r=db.elec[ordDay]||{},h='';
-  if(isNum(r.s)&&isNum(r.e)&&r.e<r.s)h='<span class="bad">قراءة النهاية أقل من قراءة البداية، راجع الأرقام.</span>';
-  else if(isNum(r.s)&&isNum(r.e)){h='الاستهلاك: <b class="num">'+fmt(d.kwh)+'</b> كيلوواط ساعة';h+=db.kwh>0?' · التكلفة: <b class="num">'+fmt(d.cost)+'</b> ج':' · <span class="hint">حدد سعر الكيلوواط من تبويب المزامنة لحساب التكلفة</span>'}
-  else h='<span class="hint">اكتب قراءة البداية والنهاية ليحسب الاستهلاك.</span>';
+  if(isNum(r.s)&&isNum(r.e)&&r.e>r.s+(r.t||0))h='<span class="bad">رصيد النهاية أكبر من رصيد البداية. لو شحنت الرصيد اكتب مبلغ الشحن.</span>';
+  else if(isNum(r.s)&&isNum(r.e))h='استهلاك الكهرباء اليوم: <b class="num">'+fmt(d.cost)+'</b> ج';
+  else h='<span class="hint">اكتب رصيد البداية والنهاية ليحسب الاستهلاك بالجنيه.</span>';
   el.innerHTML=h;
 }
 function renderEntries(t){
@@ -702,7 +720,8 @@ function renderDaySum(){
    +'<div><span>− المصروفات</span><b>'+fmt(d.exp)+'</b></div>'
    +(db.deductElec?'<div><span>− تكلفة الكهرباء</span><b>'+fmt(d.cost)+'</b></div>':'')
    +'<div class="fin"><span>الإجمالي</span><b>'+fmt(d.net)+' ج</b></div></div>';
-  if(!db.deductElec&&d.kwh>0&&db.kwh>0)h+='<p class="hint num">تكلفة كهرباء اليوم '+fmt(d.cost)+' ج (غير مخصومة من الإجمالي، تقدر تفعّل الخصم من الإعدادات).</p>';
+  if(!db.deductElec&&d.cost>0)h+='<p class="hint num">تكلفة كهرباء اليوم '+fmt(d.cost)+' ج (غير مخصومة من الإجمالي، تقدر تفعّل الخصم من الإعدادات).</p>';
+  h+='<h3 style="margin-top:14px">تقفيل الأقسام</h3>'+secTable(secAgg(ordDay,ordDay,null).all||{});
   $('#daySum').innerHTML=h;
 }
 function renderOrdList(){
@@ -732,14 +751,14 @@ function editEntry(id){
   });
 }
 function saveElec(){
-  var s=numOrNull($('#elS').value),e=numOrNull($('#elE').value);
-  db.elec[ordDay]={s:s,e:e,upd:Date.now()};save();renderElecInfo();renderDaySum();renderStartCard(true);
+  var s=numOrNull($('#elS').value),e=numOrNull($('#elE').value),tp=numOrNull($('#elT').value);
+  db.elec[ordDay]={s:s,e:e,t:tp||0,upd:Date.now()};save();renderElecInfo();renderDaySum();renderStartCard(true);
 }
 function shiftDay(n){ordDay=addDays(ordDay||today(),n);renderOrders()}
 var vo=$('#v-orders');
 vo.addEventListener('change',function(e){
   if(e.target.id==='ordDate'){if(e.target.value){ordDay=e.target.value;renderOrders()}return}
-  if(e.target.id==='elS'||e.target.id==='elE')saveElec();
+  if(e.target.id==='elS'||e.target.id==='elE'||e.target.id==='elT')saveElec();
   var cp=e.target.dataset&&e.target.dataset.cnt;
   if(cp){
     var pid=cp,p=prodById(pid);
@@ -778,13 +797,13 @@ function renderStartCard(force){
   if(!need){el.hidden=true;el.innerHTML='';return}
   var pe=lastEnd(t);
   el.hidden=false;
-  el.innerHTML='<div class="stt"><b>بدء التشغيل</b><div class="hint">سجّل قراءة عداد الكهرباء قبل أول طلب</div></div><input id="stIn" inputmode="decimal" aria-label="قراءة بداية التشغيل" value="'+(pe!=null?pe:'')+'" placeholder="القراءة"><button class="primary" id="stSave" style="padding:10px 18px;font-size:16px">حفظ</button><button class="linkbtn" id="stSkip">لاحقًا</button>';
+  el.innerHTML='<div class="stt"><b>بدء التشغيل</b><div class="hint">سجّل رصيد عداد الكهرباء (بالجنيه) قبل أول طلب</div></div><input id="stIn" inputmode="decimal" aria-label="رصيد بداية التشغيل" value="'+(pe!=null?pe:'')+'" placeholder="القراءة"><button class="primary" id="stSave" style="padding:10px 18px;font-size:16px">حفظ</button><button class="linkbtn" id="stSkip">لاحقًا</button>';
 }
 $('#startCard').addEventListener('click',function(e){
   var t=today();
   if(e.target.id==='stSave'){
     var v=numOrNull($('#stIn').value);if(v==null){toast('اكتب قراءة العداد');return}
-    var r=db.elec[t]||{};db.elec[t]={s:v,e:isNum(r.e)?r.e:null,upd:Date.now()};save();renderStartCard(true);toast('تم تسجيل قراءة بداية التشغيل');
+    var r=db.elec[t]||{};db.elec[t]={s:v,e:isNum(r.e)?r.e:null,t:r.t||0,upd:Date.now()};save();renderStartCard(true);toast('تم تسجيل رصيد بداية التشغيل');
   }
   if(e.target.id==='stSkip'){try{sessionStorage.setItem('skipStart:'+t,'1')}catch(x){}renderStartCard(true)}
 });
@@ -885,12 +904,11 @@ function renderReports(){
   if(T.unk>0&&tmr>0)h+='<p class="hint">الهامش محسوب على الأصناف المسجلة لها تكلفة فقط، وهناك مبيعات بقيمة '+fmt(T.unk)+' ج لأصناف بدون تكلفة.</p>';
   if(!(tmr>0))h+='<p class="hint">أضف «تكلفة الوحدة علينا» لكل صنف من تبويب الأصناف ليظهر هامش الربح هنا.</p>';
   h+='</div>';
+  h+='<div class="card"><h3>تقفيل الأقسام (بطاطس / صوصات / البار)</h3>'+secTable(secAgg(P.from,P.to,null).all||{})+'</div>';
   /* 2) electricity */
-  h+='<div class="card"><h3>الكهرباء</h3><div class="tablewrap"><table><thead><tr><th>الفترة</th><th class="n">قراءة البداية</th><th class="n">قراءة النهاية</th><th class="n">الاستهلاك (ك.و.س)</th><th class="n">التكلفة (ج)</th></tr></thead><tbody>';
-  P.groups.forEach(function(a){h+='<tr><td>'+glabel(a.k,rGroup)+'</td><td class="n num">'+(a.s==null?'—':fmt(a.s))+'</td><td class="n num">'+(a.e==null?'—':fmt(a.e))+'</td><td class="n num">'+fmt(a.kwh)+'</td><td class="n num">'+(db.kwh>0?fmt(a.cost):'—')+'</td></tr>'});
-  h+='<tr class="tot"><td>الإجمالي</td><td></td><td></td><td class="n num">'+fmt(T.kwh)+'</td><td class="n num">'+(db.kwh>0?fmt(T.cost):'—')+'</td></tr></tbody></table></div>';
-  if(!(db.kwh>0))h+='<p class="hint">لحساب التكلفة بالجنيه، اكتب سعر الكيلوواط ساعة في تبويب المزامنة (الإعدادات).</p>';
-  h+='</div>';
+  h+='<div class="card"><h3>الكهرباء (رصيد العداد بالجنيه)</h3><div class="tablewrap"><table><thead><tr><th>الفترة</th><th class="n">رصيد البداية</th><th class="n">رصيد النهاية</th><th class="n">شحن</th><th class="n">الاستهلاك (ج)</th></tr></thead><tbody>';
+  P.groups.forEach(function(a){h+='<tr><td>'+glabel(a.k,rGroup)+'</td><td class="n num">'+(a.s==null?'—':fmt(a.s))+'</td><td class="n num">'+(a.e==null?'—':fmt(a.e))+'</td><td class="n num">'+(a.t?fmt(a.t):'—')+'</td><td class="n num">'+fmt(a.cost)+'</td></tr>'});
+  h+='<tr class="tot"><td>الإجمالي</td><td></td><td></td><td class="n num">'+(T.t?fmt(T.t):'—')+'</td><td class="n num">'+fmt(T.cost)+'</td></tr></tbody></table></div></div>';
   /* inventory & daily count */
   if(P.inv.list.length){
     var single=P.from===P.to;
@@ -1030,7 +1048,7 @@ function reportSheets(P){
     ['مبيعات الأصناف (ج)',N(T.sales)],['(+) مبيعات أخرى (ج)',N(T.other)],['(+) الرصيد المرحل (ج)',N(T.carry)],['(−) المصروفات (ج)',N(T.exp)]];
   if(db.deductElec)sum.push(['(−) تكلفة الكهرباء (ج)',N(T.cost)]);
   sum.push([{v:'إجمالي الإيراد بعد الخصم والإضافة (ج)',s:'bold'},N(T.net,'boldint')]);
-  sum.push(['عدد الطلبات',N(T.n)],['استهلاك الكهرباء (ك.و.س)',N(T.kwh,'dec')],['تكلفة الكهرباء (ج)',N(T.cost,'dec')]);
+  sum.push(['عدد الطلبات',N(T.n)],['استهلاك الكهرباء بالجنيه (ج)',N(T.cost,'dec')]);
   if(T.mgRev>0)sum.push(['تكلفة المبيعات (ج)',N(T.cogs,'dec')],['هامش الربح (ج)',N(T.mg,'dec')],['نسبة الهامش',N(T.mg/T.mgRev,'pct')]);
   if(b){sum.push(['أعلى يوم مبيعًا',nice(b.k)+' ('+b.k+')'],['مبيعات أعلى يوم (ج)',N(b.total)],['أقل يوم مبيعًا',nice(w.k)+' ('+w.k+')'],['مبيعات أقل يوم (ج)',N(w.total)]);}
   if(t)sum.push(['المنتج الأكثر مبيعًا',t.n+' ('+t.q+' وحدة)']);
@@ -1041,8 +1059,8 @@ function reportSheets(P){
   mgS.push([{v:'الإجمالي',s:'bold'},N(T.mgRev,'boldint'),N(T.cogs,'boldint'),N(T.mg,'boldint'),T.mgRev>0?N(T.mg/T.mgRev,'pct'):'',N(T.unk,'boldint')]);
   var invS=[['الصنف','الفئة','الوحدة','أول الفترة','وارد','مباع','تالف / نقص','الجرد الفعلي (آخر جرد)','فرق الجرد','المتبقي','حد التنبيه','الحالة']].concat(P.inv.list.map(function(x){var a=x.a;return [x.p.n,catName(x.p.cat),x.p.unit||'وحدة',N(a.open,'dec'),N(a.inq,'dec'),N(a.sold,'dec'),N(a.out,'dec'),a.nc?N(a.counted,'dec'):'',a.nc?N(a.vari,'dec'):'',N(a.close,'dec'),N(x.p.low||0,'dec'),invStatus(x.p,a.close)]}));
   var invD=[['التاريخ','اليوم','الصنف','أول اليوم','وارد','مباع','تالف / نقص','المتوقع','الجرد الفعلي','الفرق','المتبقي']].concat(P.inv.days.map(function(x){var r=x.r;return [r.d,wdName(r.d),x.p.n,N(r.open,'dec'),N(r.inq,'dec'),N(r.sold,'dec'),N(r.out,'dec'),N(r.expect,'dec'),r.cnt!=null?N(r.cnt,'dec'):'',r.cnt!=null?N(r.vari,'dec'):'',N(r.close,'dec')]}));
-  var elec=[[GL[g],'قراءة البداية','قراءة النهاية','الاستهلاك (ك.و.س)','التكلفة (ج)']].concat(P.groups.map(function(a){return [glabel(a.k,g),a.s==null?'':N(a.s,'dec'),a.e==null?'':N(a.e,'dec'),N(a.kwh,'dec'),N(a.cost,'dec')]}));
-  elec.push([{v:'الإجمالي',s:'bold'},'','',N(T.kwh,'boldint'),N(T.cost,'boldint')]);
+  var elec=[[GL[g],'رصيد البداية (ج)','رصيد النهاية (ج)','شحن (ج)','الاستهلاك (ج)']].concat(P.groups.map(function(a){return [glabel(a.k,g),a.s==null?'':N(a.s,'dec'),a.e==null?'':N(a.e,'dec'),N(a.t,'dec'),N(a.cost,'dec')]}));
+  elec.push([{v:'الإجمالي',s:'bold'},'','',N(T.t,'boldint'),N(T.cost,'boldint')]);
   var rev=[[GL[g],'عدد الطلبات','مبيعات الأصناف','مبيعات أخرى','رصيد مرحل','المصروفات'].concat(db.deductElec?['تكلفة الكهرباء']:[]).concat(['الإجمالي (ج)'])];
   P.groups.forEach(function(a){rev.push([glabel(a.k,g),N(a.n),N(a.sales),N(a.other),N(a.carry),N(a.exp)].concat(db.deductElec?[N(a.cost)]:[]).concat([N(a.net,'boldint')]))});
   rev.push([{v:'الإجمالي',s:'bold'},N(T.n,'boldint'),N(T.sales,'boldint'),N(T.other,'boldint'),N(T.carry,'boldint'),N(T.exp,'boldint')].concat(db.deductElec?[N(T.cost,'boldint')]:[]).concat([N(T.net,'boldint')]));
@@ -1053,9 +1071,12 @@ function reportSheets(P){
   var ordRows=[['التاريخ','اليوم','الوقت','رقم الطلب','الأصناف','الإجمالي (ج)']].concat(orders.map(function(o){var k=dkey(o.ts);return [k,wdName(k),timeOf(o.ts),N(o.no),o.items.map(function(i){return i.q+'× '+i.n}).join('، '),N(o.total)]}));
   var lineRows=[['التاريخ','الوقت','رقم الطلب','المنتج','الكمية','سعر الوحدة (ج)','المبلغ (ج)']];
   orders.forEach(function(o){var k=dkey(o.ts);o.items.forEach(function(i){lineRows.push([k,timeOf(o.ts),N(o.no),i.n,N(i.q),N(i.pr),N(i.q*i.pr)])})});
+  var sg=secAgg(P.from,P.to,g),secS=[[GL[g],'القسم','الوحدات المباعة','الإيراد (ج)','البطاطس المستهلكة (كجم)']];
+  Object.keys(sg).sort().forEach(function(gk){activeCats().forEach(function(c){var a=sg[gk][c.id]||{q:0,rev:0,w:0};secS.push([glabel(gk,g),c.n,N(a.q),N(a.rev),a.w>0?N(r3(a.w),'dec'):''])})});
   var out=[
     {name:'ملخص',rows:sum,widths:[38,46]},
     {name:'المبيعات بالأصناف',rows:prodSheet,widths:[26,12,16,15,16,17,16,12],header:true},
+    {name:'تقفيل الأقسام',rows:secS,widths:[30,16,16,15,22],header:true},
     {name:'الكهرباء',rows:elec,widths:[30,15,15,20,15],header:true},
     {name:'المخزون والجرد',rows:invS,widths:[26,12,10,12,10,10,12,18,12,12,12,10],header:true},
     {name:'جرد يومي',rows:invD,widths:[13,12,26,12,10,10,12,12,13,10,12],header:true},
@@ -1107,7 +1128,7 @@ function renderInv(){
   var last=null;
   ps.forEach(function(p){if(p.cat!==last){last=p.cat;h+='<div class="pgroup"><i class="sw2" style="background:'+catCol(p.cat)+'"></i>'+esc(catName(p.cat))+'</div>'}h+=invRow(p)});
   $('#invMain').innerHTML=h;
-  var off=db.products.filter(function(p){return !p.del&&!p.track}).sort(pSort);
+  var off=db.products.filter(function(p){return !p.del&&!p.track&&!p.src}).sort(pSort);
   $('#invOff').innerHTML=off.length?'<details><summary>أصناف بدون تتبّع مخزون ('+off.length+')</summary>'+off.map(function(p){return '<div class="ent" style="grid-template-columns:1fr auto"><span>'+esc(p.n)+' <span class="hint">'+esc(catName(p.cat))+'</span></span><button class="secondary" data-track="'+p.id+'">تتبّع</button></div>'}).join('')+'</details>':'';
 }
 function mvModal(kind,pid){
@@ -1179,6 +1200,8 @@ function editCat(id){
 function editProduct(id){
   var p=id?prodById(id):null,cats=activeCats(),cat=p?p.cat:(cats[0]?cats[0].id:'potato');
   var hasMoves=p?db.moves.some(function(m){return m.p===p.id&&!m.del}):false;
+  var poolOpts=db.products.filter(function(x){return !x.del&&x.track&&!x.src&&x.unit==='كيلو'&&(!p||x.id!==p.id)});
+  var curSt=p?curStock(p.id):null;
   var d=p||normProd({cat:cat,track:1,unit:'وحدة',pack:1,packName:'',low:5,cost:null,packCost:null});
   function iv(x){return x==null?'':x}
   modal('<h3>'+(p?'تعديل صنف':'صنف جديد')+'</h3>'
@@ -1187,23 +1210,29 @@ function editProduct(id){
    +'<div class="hint">هامش الربح يظهر في التقارير فقط.</div>'
    +'<div class="f">الفئة<div class="catpick" id="pC"></div></div>'
    +'<input id="pNC" placeholder="أو اكتب اسم فئة جديدة">'
-   +'<label class="chk"><input type="checkbox" id="pT" '+(d.track?'checked':'')+'> تتبّع مخزون هذا الصنف</label>'
+   +(poolOpts.length?'<label class="f">يخصم من مخزون خام (اختياري)<select id="pSrc"><option value="">لا، له مخزونه الخاص</option>'+poolOpts.map(function(x){return '<option value="'+x.id+'"'+(d.src===x.id?' selected':'')+'>'+esc(x.n)+'</option>'}).join('')+'</select></label><label class="f" id="pWrap">وزن الوحدة المباعة بالجرام (يُخصم من المخزون الخام)<input id="pW" inputmode="decimal" value="'+(d.w>0?d.w:'')+'" placeholder="مثال: 150"></label>':'')
+   +'<label class="chk" id="pTrow"><input type="checkbox" id="pT" '+(d.track?'checked':'')+'> تتبّع مخزون هذا الصنف</label>'
    +'<div class="stack2" id="pInv">'
    +'<label class="f">وحدة القياس في المخزون<input id="pU" value="'+esc(d.unit||'وحدة')+'" placeholder="مثال: وحدة، إضافة، كيس"></label>'
    +'<div class="row"><label class="f" style="flex:1;min-width:120px">كم وحدة في العبوة التي أشتريها؟<input id="pK" inputmode="decimal" value="'+(d.pack||1)+'"></label><label class="f" style="flex:1;min-width:120px">اسم العبوة (اختياري)<input id="pKN" value="'+esc(d.packName||'')+'" placeholder="مثال: عبوة 400 جم"></label></div>'
    +'<label class="f">سعر شراء العبوة (اختياري، يحسب التكلفة تلقائيًا)<input id="pKC" inputmode="decimal" value="'+iv(d.packCost)+'"></label>'
    +'<label class="f">نبّهني عندما يبقى (بالوحدات)<input id="pL" inputmode="decimal" value="'+(isNum(d.low)?d.low:5)+'"></label>'
-   +(hasMoves?'':'<div class="row"><label class="f" style="flex:1;min-width:120px">عدد العبوات الموجودة<input id="pQP" inputmode="decimal" placeholder="0"></label><label class="f" style="flex:1;min-width:120px">+ وحدات منفردة<input id="pQ" inputmode="decimal" placeholder="0"></label></div><div class="hint">الكمية الموجودة الآن في المخزون (رصيد البداية).</div>')
+   +'<div class="row"><label class="f" style="flex:1;min-width:120px">'+(hasMoves?'الموجود فعليًا الآن: عدد العبوات':'عدد العبوات الموجودة')+'<input id="pQP" inputmode="decimal" placeholder="0"></label><label class="f" style="flex:1;min-width:120px">+ وحدات منفردة ('+esc(d.unit||'وحدة')+')<input id="pQ" inputmode="decimal" placeholder="0"></label></div><div class="hint num">'+(hasMoves?'الرصيد المسجل الآن: '+(curSt==null?'—':fmt(curSt))+'. اكتب الكمية الموجودة فعليًا ليُسجَّل كجرد اليوم، أو اتركها فارغة بدون تغيير.':'الكمية الموجودة الآن في المخزون (رصيد البداية).')+'</div>'
    +'</div>'
    +(p?'<label class="row"><input type="checkbox" id="pA" '+(p.act?'checked':'')+' style="width:22px;height:22px"> يظهر في شاشة الكاشير</label>':'')
    +'<div class="row"><button class="primary" id="pS" style="font-size:16px;padding:10px 20px">حفظ</button><button class="secondary" id="pX">إلغاء</button>'+(p?'<button class="danger" id="pD" style="margin-inline-start:auto">حذف</button>':'')+'</div>',
   function(sh){
     var touched=!!p;
     function paint(){$('#pC',sh).innerHTML=cats.map(function(c){return '<button class="chip" data-k="'+c.id+'" aria-pressed="'+(cat===c.id)+'">'+esc(c.n)+'</button>'}).join('')}
-    function vis(){$('#pInv',sh).style.display=$('#pT',sh).checked?'grid':'none'}
+    function vis(){
+      var sr=$('#pSrc',sh)?$('#pSrc',sh).value:'';
+      $('#pInv',sh).style.display=(!sr&&$('#pT',sh).checked)?'grid':'none';
+      $('#pTrow',sh).style.display=sr?'none':'flex';
+      if($('#pWrap',sh))$('#pWrap',sh).style.display=sr?'grid':'none';
+    }
     function setv(id,v){$(id,sh).value=v}
     paint();vis();
-    $('#pT',sh).onchange=vis;
+    $('#pT',sh).onchange=vis;if($('#pSrc',sh))$('#pSrc',sh).onchange=vis;
     $('#pInv',sh).addEventListener('input',function(e){
       touched=true;
       if((e.target.id==='pKC'||e.target.id==='pK')){var k=num($('#pK',sh).value),pc=numOrNull($('#pKC',sh).value);if(k>1&&pc!=null&&pc>=0)setv('#pCo',r2(pc/k))}
@@ -1226,12 +1255,16 @@ function editProduct(id){
       var pcv=numOrNull($('#pKC',sh).value);
       var cid=cat,nc=$('#pNC',sh).value.trim();
       if(nc){var ex=null;activeCats().forEach(function(c){if(c.n===nc)ex=c});cid=ex?ex.id:createCat(nc).id}
-      var trk=$('#pT',sh).checked?1:0;
-      var f={cat:cid,n:n,pr:pr,cost:co,track:trk,unit:$('#pU',sh).value.trim()||'وحدة',pack:pk,packName:$('#pKN',sh).value.trim(),packCost:pcv,low:low};
+      var srcV=$('#pSrc',sh)?$('#pSrc',sh).value:'',wv=$('#pW',sh)?num($('#pW',sh).value):0;
+      if(srcV&&!(wv>0)){toast('اكتب وزن الوحدة بالجرام');return}
+      var trk=(!srcV&&$('#pT',sh).checked)?1:0;
+      var f={src:srcV||null,w:srcV?wv:0,cat:cid,n:n,pr:pr,cost:co,track:trk,unit:$('#pU',sh).value.trim()||'وحدة',pack:pk,packName:$('#pKN',sh).value.trim(),packCost:pcv,low:low};
       var prod=p;
       if(p){for(var k in f)p[k]=f[k];p.act=$('#pA',sh).checked?1:0;p.upd=Date.now()}
       else{var mx=-1;db.products.forEach(function(q){if(q.ord>mx)mx=q.ord});prod=normProd({id:uid(),act:1,ord:mx+1,upd:Date.now(),del:0});for(var k2 in f)prod[k2]=f[k2];db.products.push(prod)}
-      if(trk&&!hasMoves){var q0=r2(num($('#pQP',sh).value)*pk+num($('#pQ',sh).value));addMove(prod.id,'open',q0,today(),'')}
+      var hasQ=$('#pQP',sh).value.trim()!==''||$('#pQ',sh).value.trim()!=='',q0=r3(num($('#pQP',sh).value)*pk+num($('#pQ',sh).value));
+      if(trk&&!hasMoves)addMove(prod.id,'open',q0,today(),'');
+      else if(trk&&hasMoves&&hasQ)saveCount(prod.id,today(),q0);
       save();closeModal();refresh();
     };
     if(p)$('#pD',sh).onclick=function(){
@@ -1252,7 +1285,7 @@ function mergeList(local,incoming){
 function importData(d){
   if(!d||d.app!=='cashier'||!Array.isArray(d.orders)||!Array.isArray(d.products))throw new Error('bad');
   var o=mergeList(db.orders,d.orders),p=mergeList(db.products,d.products);
-  mergeList(db.cats,Array.isArray(d.cats)?d.cats:[]);var mvr=mergeList(db.moves,Array.isArray(d.moves)?d.moves:[]);db.products.forEach(normProd);ensureCats(db);
+  mergeList(db.cats,Array.isArray(d.cats)?d.cats:[]);var mvr=mergeList(db.moves,Array.isArray(d.moves)?d.moves:[]);db.products.forEach(normProd);ensurePool(db);ensureCats(db);
   var en=mergeList(db.entries,Array.isArray(d.entries)?d.entries:[]),el=0;
   if(d.elec&&typeof d.elec==='object')Object.keys(d.elec).forEach(function(k){var x=d.elec[k],c=db.elec[k];if(!c||(x.upd||0)>(c.upd||0)){db.elec[k]=x;el++}});
   if(d.settings&&(d.settings.upd||0)>(db.setUpd||0)){var st=d.settings;if(st.name)db.name=st.name;if(typeof st.kwh==='number')db.kwh=st.kwh;db.deductElec=st.deductElec?1:0;if(typeof st.cutoff==='number')db.cutoff=st.cutoff;db.setUpd=st.upd}
@@ -1262,7 +1295,7 @@ function importData(d){
 }
 function exportData(){return {app:'cashier',v:3,cats:db.cats,moves:db.moves,dev:db.dev,devName:db.devName,name:db.name,exportedAt:Date.now(),products:db.products,orders:db.orders,entries:db.entries,elec:db.elec,settings:{upd:db.setUpd,name:db.name,kwh:db.kwh,deductElec:db.deductElec,cutoff:db.cutoff}}}
 function renderSync(){
-  $('#setName').value=db.name;$('#setDev').value=db.devName||'';$('#setKwh').value=db.kwh||'';$('#setDed').checked=!!db.deductElec;
+  $('#setName').value=db.name;$('#setDev').value=db.devName||'';$('#setDed').checked=!!db.deductElec;
   var h='';for(var i=0;i<=8;i++)h+='<option value="'+i+'"'+(db.cutoff===i?' selected':'')+'>'+(i===0?'منتصف الليل':i+':00 صباحًا')+'</option>';
   $('#setCut').innerHTML=h;
   var live=db.orders.filter(function(o){return !o.del}).length;
@@ -1274,7 +1307,6 @@ function renderSync(){
 $('#setName').addEventListener('change',function(e){db.name=e.target.value.trim()||'عربة البطاطس';db.setUpd=Date.now();save();renderHeader()});
 $('#setDev').addEventListener('change',function(e){db.devName=e.target.value.trim();save()});
 $('#setCut').addEventListener('change',function(e){db.cutoff=+e.target.value;db.setUpd=Date.now();save();renderHeader()});
-$('#setKwh').addEventListener('change',function(e){var v=numOrNull(e.target.value);db.kwh=v&&v>0?v:0;db.setUpd=Date.now();save();e.target.value=db.kwh||''});
 $('#setDed').addEventListener('change',function(e){db.deductElec=e.target.checked?1:0;db.setUpd=Date.now();save()});
 $('#exportSync').addEventListener('click',function(){
   var d=new Date(),name='cashier-sync-'+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'-'+p2(d.getHours())+p2(d.getMinutes())+'.json';
