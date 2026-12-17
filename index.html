@@ -188,6 +188,10 @@ details.card summary{cursor:pointer;font-weight:700}
 .sw[aria-pressed=true]{border-color:var(--ink)}
 .dim{opacity:.55}
 .sheet .stack2{display:grid;gap:10px;padding:10px;border:1px dashed var(--line);border-radius:12px}
+.datebar{margin:10px max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px));display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.datebar.past{background:#fff3d1;color:#5c4300;border:2px solid #e0a100;border-radius:14px;padding:8px 12px}
+@media (prefers-color-scheme:dark){.datebar.past{background:#3a3010;color:#ffe08a}}
+.datebar input{width:auto}
 </style>
 </head>
 <body>
@@ -202,6 +206,7 @@ details.card summary{cursor:pointer;font-weight:700}
       <div class="pos">
         <div class="catalog">
           <div class="startcard" id="startCard" hidden></div>
+          <div class="datebar" id="dateBar"></div>
           <div class="chips" id="chips"></div>
           <div class="grid" id="grid"></div>
         </div>
@@ -535,7 +540,20 @@ function cartLines(){
   out.sort(function(a,b){return a.p.ord-b.p.ord});return out;
 }
 function cartTotal(){return cartLines().reduce(function(s,l){return s+l.p.pr*l.q},0)}
+var posDay=null;
+function renderDateBar(){
+  var el=$('#dateBar'),t=today();
+  if(posDay&&posDay>=t)posDay=null;
+  if(!posDay){el.className='datebar';el.innerHTML='<button class="linkbtn" id="pastBtn">تسجيل طلبات على يوم سابق</button>'}
+  else{el.className='datebar past';el.innerHTML='<b>تسجّل الآن على: '+nice(posDay)+'</b><input type="date" id="posDate" value="'+posDay+'" max="'+addDays(t,-1)+'"><button class="secondary" id="todayBtn">العودة لليوم</button>'}
+}
+$('#dateBar').addEventListener('click',function(e){
+  if(e.target.id==='pastBtn'){posDay=addDays(today(),-1);renderPOS()}
+  if(e.target.id==='todayBtn'){posDay=null;renderPOS()}
+});
+$('#dateBar').addEventListener('change',function(e){if(e.target.id==='posDate'&&e.target.value){posDay=e.target.value<today()?e.target.value:null;renderPOS()}});
 function renderPOS(){
+  renderDateBar();
   if(catFilter!=='all'&&!catById(catFilter))catFilter='all';
   renderStartCard(false);
   var chips='<button class="chip" data-c="all" aria-pressed="'+(catFilter==='all')+'">الكل</button>';
@@ -585,13 +603,14 @@ function placeOrder(){
   var ls=cartLines();if(!ls.length)return;
   var pre={};ls.forEach(function(l){var tp=stockTarget(l.p),s0=tp&&stockState(tp);if(s0)pre[tp.id]={low:s0.low,out:s0.out}});
   var ts=Date.now(),cash=num($('#cash').value),tot=cartTotal();
-  var o={id:uid(),ts:ts,no:nextNo(dkey(ts)),dev:db.dev,items:ls.map(function(l){return {p:l.p.id,n:l.p.n,pr:l.p.pr,q:l.q,c:isNum(l.p.cost)?l.p.cost:null}}),total:tot,upd:ts,del:0};
+  if(posDay&&posDay<today()){var pd=parseKey(posDay);pd.setHours(12,0,0,0);var cnt=db.orders.filter(function(x){return dkey(x.ts)===posDay}).length;ts=pd.getTime()+cnt*60000}
+  var o={id:uid(),ts:ts,no:nextNo(dkey(ts)),dev:db.dev,items:ls.map(function(l){return {p:l.p.id,n:l.p.n,pr:l.p.pr,q:l.q,c:isNum(l.p.cost)?l.p.cost:null}}),total:tot,upd:Date.now(),del:0};
   if(cash>0)o.cash=cash;
   db.orders.push(o);save();
   cart={};saveCart();$('#cash').value='';
   var warn=[],wd={};ls.forEach(function(l){var tp=stockTarget(l.p);if(!tp||wd[tp.id])return;var s1=stockState(tp),b=pre[tp.id];if(s1&&b&&((s1.low&&!b.low)||(s1.out&&!b.out))){wd[tp.id]=1;warn.push(lowMsg(tp,s1.cur))}});
   closeCart();renderPOS();renderBanners();
-  toast('تم تسجيل الطلب #'+o.no+' بمبلغ '+fmt(tot)+' ج'+(warn.length?' ⚠ '+warn.join(' · '):''),'تراجع',function(){setVoid(o.id,1);renderPOS();renderBanners();toast('تم إلغاء الطلب #'+o.no)});
+  toast('تم تسجيل الطلب #'+o.no+(posDay&&posDay<today()?' ليوم '+nice(posDay):'')+' بمبلغ '+fmt(tot)+' ج'+(warn.length?' ⚠ '+warn.join(' · '):''),'تراجع',function(){setVoid(o.id,1);renderPOS();renderBanners();toast('تم إلغاء الطلب #'+o.no)});
 }
 $('#pay').addEventListener('click',placeOrder);
 function setVoid(id,v){for(var i=0;i<db.orders.length;i++)if(db.orders[i].id===id){db.orders[i].del=v;db.orders[i].upd=Date.now();break}save()}
